@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        java-version: ['17', '21']
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK ${{ matrix.java-version }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ matrix.java-version }}
+          cache: maven
+
+      - name: Build, test, javadoc, and assemble Vaadin Directory ZIP
+        run: mvn --batch-mode clean verify -Pdirectory
+
+      - name: Verify Vaadin Directory ZIP manifest and artifact contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="target/paymos-flow-1.0.0.zip"
+          test -f "$ZIP"
+
+          ENTRIES=$(unzip -Z1 "$ZIP")
+          echo "$ENTRIES"
+
+          for expected in \
+            "META-INF/MANIFEST.MF" \
+            "LICENSE" \
+            "README.md" \
+            "paymos-flow-1.0.0.jar" \
+            "paymos-flow-1.0.0-sources.jar" \
+            "paymos-flow-1.0.0-javadoc.jar"; do
+            echo "$ENTRIES" | grep -Fxq "$expected" || { echo "Missing ZIP entry: $expected"; exit 1; }
+          done
+
+          MANIFEST=$(unzip -p "$ZIP" META-INF/MANIFEST.MF | tr -d '\r')
+          echo "$MANIFEST"
+          echo "$MANIFEST" | grep -Fxq "Vaadin-Package-Version: 1"
+          echo "$MANIFEST" | grep -Fxq "Vaadin-Addon: paymos-flow-1.0.0.jar"
+          echo "$MANIFEST" | grep -Fxq "Implementation-Vendor: Paymos Labs"
+          echo "$MANIFEST" | grep -Fxq "Implementation-Title: Paymos Crypto Payments for Vaadin Flow"
+          echo "$MANIFEST" | grep -Fxq "Implementation-Version: 1.0.0"
+          ! echo "$MANIFEST" | grep -q '\${'
+
+          JAR_MANIFEST=$(unzip -p "target/paymos-flow-1.0.0.jar" META-INF/MANIFEST.MF | tr -d '\r')
+          echo "$JAR_MANIFEST"
+          echo "$JAR_MANIFEST" | grep -Fxq "Vaadin-Package-Version: 1"
+          echo "$JAR_MANIFEST" | grep -Fxq "Vaadin-Addon: paymos-flow-1.0.0.jar"
+          echo "$JAR_MANIFEST" | grep -Fxq "Automatic-Module-Name: org.vaadin.addons.paymos"
+          echo "$JAR_MANIFEST" | grep -Fxq "Implementation-Vendor: Paymos Labs"
+          echo "$JAR_MANIFEST" | grep -Fxq "Implementation-Title: Paymos Crypto Payments for Vaadin Flow"
+          echo "$JAR_MANIFEST" | grep -Fxq "Implementation-Version: 1.0.0"
+          ! echo "$JAR_MANIFEST" | grep -q '\${'
+
+          JAR_ENTRIES=$(unzip -Z1 "target/paymos-flow-1.0.0.jar")
+          ! echo "$JAR_ENTRIES" | grep -q "META-INF/VAADIN/config/flow-build-info.json"
+          ! echo "$JAR_ENTRIES" | grep -q "META-INF/VAADIN/webapp/"
